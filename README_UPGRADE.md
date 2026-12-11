@@ -15,7 +15,7 @@
 
 | 能力 | 一句话 |
 |---|---|
-| **五国家宽自建** | 日本 / 香港 / 韩国 / 英国 / 美国：各国独立入口，出口应是该国住宅运营商宽带，而不是机房 IP。 |
+| **五国志愿者家宽自建** | 日本 / 香港 / 韩国 / 英国 / 美国：推荐共用一个已有入口、对外一个端口、一份订阅，按用户分流到各国本机 SOCKS。 |
 | **Mihomo 热备** | 每国可挂「粘住的 Docker SOCKS 主线」+「用户态 OpenVPN 候选池」；主线挂了用 `fallback` / `url-test` 无感切到热备。 |
 | **连上后验国家** | 池子里的 `CountryShort=UK` **不可信**（见过自称英国、出口却是乌克兰基辅）。拨通后必须经 SOCKS 查 `ip-api`（或同类），国家不对就拒绝并拉黑。 |
 
@@ -30,7 +30,7 @@
 
 ### 怎么用（给 AI / 给自己）
 
-1. 先读公开仓主 `README.md` + `SKILL.md`（一代主路线）。  
+1. 先读公开仓主 `README.md` + `SKILL.md` 开头的推荐主路径（`docs/MAIN-PATH-HUB.md`）。  
 2. 再读本包：
    - [`docs/mihomo-multicountry.md`](docs/mihomo-multicountry.md) — 多国 + 热备架构  
    - [`docs/post-connect-geo-gate.md`](docs/post-connect-geo-gate.md) — 为什么要验国家、怎么验、UK 补丁思路  
@@ -63,7 +63,7 @@ Optional: **CDN DIRECT offload** — send large CDN domains via `DIRECT` to spar
 
 ### How to use
 
-1. Read the public repo `README.md` + `SKILL.md` first.  
+1. Read the public repo `README.md` + the recommended main path at the top of `SKILL.md` (`docs/MAIN-PATH-HUB.md`) first.  
 2. Then this pack’s docs + example YAML (placeholders only).  
 3. Generate UUID / Reality keys / SOCKS creds **on your VPS**; never commit them.  
 4. Measure exit country / city / ASN / hosting flag before calling a line “done”.

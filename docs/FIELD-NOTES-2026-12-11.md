@@ -16,16 +16,18 @@ Honest operator notes from a live multi-country volunteer-home (VPN Gate) hub re
    - Pool refresh: **900s** normal; if any country has fewer than 2 verified OVPN standbys → next refresh **180s**
    - Hot-standby depth: keep up to **8** handshake-alive OVPN candidates per country (was 6)
 
-3. **Post-connect gate** (in the operator `refresh_pool` logic; conceptual copy in `docs/post-connect-geo-gate.md`)
+3. **Post-connect gate** (scrubbed rewrite shipped as `templates/refresh_pool.py.example`; concept in `docs/post-connect-geo-gate.md`)
    - After OpenVPN comes up, measure exit **through** that tunnel.
    - Reject on **country mismatch**.
    - Reject on ip-api `hosting=true`.
    - Pool `CountryShort` / CSV `cc` remain untrusted hints.
 
-4. **Client packaging shape (optional hub)**
-   - Five countries can share **one** public ingress + **one** subscription, with routing by user/UUID to per-country SOCKS/fallback groups.
-   - Display names used in the subscription: **日本家宽 / 韩国家宽 / 美国家宽 / 英国家宽 / 香港家宽** (country label, not cute nicknames).
-   - Per-country independent Xray ports remain a valid v1 shape; hub is additive.
+4. **Client packaging shape (recommended main path since 2026-12-11)**
+   - All countries share **one** existing ingress on the operator's own VPS and **one** subscription; the ingress routes by user/UUID to per-country loopback SOCKS.
+   - **One** public port. The older per-country direct ports were retired on the operator deployment.
+   - Display names: **🇯🇵 日本家宽 / 🇰🇷 韩国家宽 / 🇺🇸 美国家宽 / 🇬🇧 英国家宽 / 🇭🇰 香港家宽**.
+   - Per-country independent Xray ports are the **legacy** shape, no longer recommended.
+   - Reusable scrubbed templates: `templates/refresh_pool.py.example`, `templates/homeline.env.example`, `templates/xray-hub-relay.example.json`, `templates/make_subscription.py.example`. See `docs/MAIN-PATH-HUB.md`.
 
 ## Standby reality (same day)
 
@@ -66,4 +68,4 @@ Differentiated (do **not** market all five as “high-purity residential”):
 
 ## What this repo ships
 
-Docs + placeholder templates only. Generate UUID / Reality / SOCKS secrets on **your** host. Never commit filled configs, live exit IP lists, or subscription blobs.
+Docs + placeholder templates, including a scrubbed refresh generator. The template was not reproduced end-to-end in a clean environment; run `--dry-run` first. Generate UUID / Reality / SOCKS secrets on **your** host. Never commit filled configs, live exit IP lists, or subscription blobs.

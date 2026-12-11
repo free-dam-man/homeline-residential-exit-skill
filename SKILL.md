@@ -1,6 +1,6 @@
 ---
 name: homeline-residential-node
-description: "Use when someone wants to build their own residential-exit (家宽) node: a VPS running a VPN Gate gateway container plus an independent Xray VLESS+Reality inbound, giving a client-usable vless:// link and QR code whose exit IP is a residential ISP IP in a chosen country (JP/KR/UK/US etc.), with health-check and auto-rotate self-healing, or to troubleshoot a homeline whose exit country is wrong, whose exit became a datacenter IP, or whose country has no usable nodes."
+description: "Use when someone wants to build their own volunteer-home (志愿者家宽) exit. Recommended main path since 2026-12-11: per-country Docker sticky primary + Mihomo OpenVPN hot-standby with faster drop detection, lower-latency candidates preferred, post-connect country check rejecting hosting, official VPN Gate API, relayed through ONE existing ingress on the user's own VPS by per-country users, ONE public port and ONE subscription with names like 日本家宽. The older per-country standalone Xray port layout is kept as a legacy path. Legacy description: a VPS running a VPN Gate gateway container plus an independent Xray VLESS+Reality inbound, giving a client-usable vless:// link and QR code whose exit IP is a residential ISP IP in a chosen country (JP/KR/UK/US etc.), with health-check and auto-rotate self-healing, or to troubleshoot a homeline whose exit country is wrong, whose exit became a datacenter IP, or whose country has no usable nodes."
 ---
 
 # Homeline Residential Node (VPS + VPN Gate gateway + independent Xray)
@@ -11,7 +11,34 @@ Goal state: the operator ends with (1) one verified `vless://` link per accepted
 
 Honesty baseline: this package was distilled from a working multi-country deployment (gateway containers per country, standalone `xray-home-<name>` systemd services, an hourly-style patrol writing a status JSON). Details that were not re-verified on a blank VPS in this pass are marked **待实测确认** in this file. Never present a 待实测确认 item as proven.
 
-Optional upgrade (additive, not a replacement for Route A): Mihomo OpenVPN hot-standby beside sticky Docker SOCKS, mandatory post-connect geo verify (reject country mismatch; recommend reject hosting=true), candidate fetch from official https://www.vpngate.net/api/iphone/ (do not depend on dead FraudScore CSVs). Read README_UPGRADE.md, docs/mihomo-multicountry.md, docs/post-connect-geo-gate.md, and docs/FIELD-NOTES-2026-12-11.md. Label VPN Gate exits as volunteer home / 志愿者家宽; never claim all lines are high-purity residential without fresh measurements.
+## Recommended main path (2026-12-11): multi-country hot-standby + one ingress + one subscription
+
+This is the **recommended** path. Full walkthrough: `docs/MAIN-PATH-HUB.md`. Beginner launch prompt: README section 「小白一键启动口令」.
+
+```text
+client -> ONE subscription (one link per country)
+  -> ONE existing ingress on the operator's own VPS (one public port; create one new inbound only if none exists)
+  -> per-country user/UUID routed to that country's loopback SOCKS
+  -> per-country Mihomo <CC>-HOME fallback: Docker sticky primary -> Mihomo OpenVPN hot-standby pool
+  -> VPN Gate volunteer node -> exit IP in that country
+```
+
+Requirements of this path:
+
+1. **Failover and faster drop detection.** Per country: sticky Docker gateway SOCKS first, then a Mihomo userspace OpenVPN pool. Pool `url-test`: `interval: 10`, `tolerance: 50`, `lazy: false`, `expected-status: 204`. Country `fallback`: `interval: 8`, `lazy: false`, `expected-status: 204`. Up to 8 verified standbys per country. Pool refresh every 900 s, or 180 s when any country has fewer than 2 verified standbys.
+2. **Prefer lower-latency candidates.** After the TCP OpenVPN handshake probe, sort each country by handshake latency ascending (then API Speed) before the post-connect check, and keep the verified pool in that order.
+3. **Post-connect country gate.** Pool country labels are hints only. Bring each candidate up in a disposable Mihomo with a single OpenVPN proxy, measure the exit through it, drop country mismatches, and drop ip-api `hosting=true`.
+4. **Candidate source:** official `https://www.vpngate.net/api/iphone/`. Do not depend on third-party FraudScore CSV mirrors (observed 404). Skip SoftEther operator space by default.
+5. **Relay on an existing ingress.** Use one ingress the operator already runs, on whatever VPS of theirs it lives on; do not assume a specific machine or region. Add one user per country to that inbound, one SOCKS outbound per country to `127.0.0.1:<CC_SOCKS>`, and routing rules matching inbound tag + user. Back up first, append only, do not alter existing users/rules, and confirm existing nodes still work after reload. Changing an existing ingress needs the operator's agreement in the plan. See `templates/xray-hub-relay.example.json`.
+6. **One public port.** Clients only use the ingress port. Do not open per-country public ports.
+7. **One subscription for all countries**, generated on the host (`templates/make_subscription.py.example`). Display names use the matching country home label: `🇯🇵 日本家宽`, `🇰🇷 韩国家宽`, `🇺🇸 美国家宽`, `🇬🇧 英国家宽`, `🇭🇰 香港家宽`. The label never overrides the measured country.
+8. **Generator template:** `templates/refresh_pool.py.example` (+ `templates/homeline.env.example`) fetches, probes, verifies, writes the Mihomo runtime with one loopback SOCKS listener per country, reloads and warms. It is a scrubbed rewrite; it was **not reproduced end-to-end in a clean environment** (on the test box the disposable-Mihomo check failed for every candidate), so run `--dry-run` first.
+
+Verification for this path: for each country, through the public ingress port, 3 consecutive `generate_204`, then exit country/city/ASN/hosting; plus one external real-client check. Report sparse standby honestly.
+
+Honesty: VPN Gate exits are **志愿者家宽 / volunteer home**, not formal residential broadband. Do not claim all countries are high-purity residential (on 2026-12-11 US/UK looked cleanest on proxycheck; JP/KR/HK showed proxy flags). UK/HK hot-standby can be very sparse (that day HK 1, UK 0). Failover timing was not measured.
+
+The sections below from "Route A" onward describe the **legacy** per-country layout (one standalone Xray and one public port per country). Use them for the Docker sticky gateway steps and for troubleshooting, not as the recommended client-facing layout.
 
 
 ## 0. Phase 0 — scan & plan (mandatory, before ANY change)
@@ -48,7 +75,7 @@ Hard stops (do not proceed even if the operator says continue; explain plainly):
 
 | Scan finding | Plan default |
 |---|---|
-| `tun: present+openable` | Route A (Section 3). `tun: MISSING` → HARD STOP: "这台机器不支持 TUN，网关跑不起来；可以问商家开 TUN，或换一台 KVM 机器。" |
+| `tun: present+openable` | Recommended main path (top of this file); Route A below is legacy. `tun: MISSING` → HARD STOP: "这台机器不支持 TUN，网关跑不起来；可以问商家开 TUN，或换一台 KVM 机器。" |
 | `virt: openvz` / `lxc` | Warn: TUN/iptables inside Docker often fail there; continue only if TUN is openable, and expect the gateway's iptables to be the first thing to break. |
 | `arch: x86_64` / `aarch64` | Xray asset from `xray_asset`; gateway image builds from Alpine source on both (no prebuilt image needed). Other arch → HARD STOP. |
 | `memory_verdict: LOW` (<1 GB, little swap) | Auto-add a 1 GB swap file (`/swapfile-homeline`, new file only, never touch an existing swap); run scans one at a time. |
@@ -69,9 +96,9 @@ Hard stops (do not proceed even if the operator says continue; explain plainly):
 ```text
 扫描完了（只读，没改任何东西）。机器：<distro> <version> / <arch> / 内存 <MB>MB / TUN 可用 / 已有服务：<list or 无>。
 默认方案，回数字改某项，没意见回「继续」就开工：
-1) 路线：A（单网关容器 + 独立 Xray，已实测）
+1) 路线：推荐主路径（多国 Mihomo 热备 + 挂已有入口中转 + 对外一个端口 + 一份订阅；见本文开头）
 2) 国家：KR + US（可改，例如 JP、GB；JP 默认排除非家宽的 SoftEther 节点）
-3) 端口：KR <port>，US <port>（都是扫描确认空闲的）
+3) 对外端口：沿用已有入口的端口（没有入口时才新建一个）；各国本机 SOCKS 只在 127.0.0.1 上选空闲端口
 4) 内存：<已够 / 自动加 1GB swap>
 5) Docker：<已有，直接用 / 自动安装>
 6) 定时巡检换节点：关（网关每分钟自检照常开着）
@@ -162,12 +189,12 @@ The previous stack was fully removed and KR/JP/US were rebuilt on the same 512 M
 
 Lessons from that run (now built in): auto 1 GB swap + Docker official script worked on <1 GB RAM; containers inherited the cloud metadata resolver (`169.254.169.254`) and DNS died once the tunnel took the default route, so the scan misjudged good nodes as `NOEXIT_OR_LEAK` → all containers now start with `--dns 8.8.8.8`; quoted ports in the Xray template failed on 26.x → template ports are unquoted numbers; a VPC firewall ingress rule was required in addition to the OS firewall; the agent's own machine could not run a client (outbound proxy returned HTTP 407) → verification used another independent machine.
 
-## 2A. Route choice: A (tested main path, default) vs S (experimental)
+## 2A. Legacy route choice: A (legacy per-country layout) vs S (experimental)
 
 Two deployment routes reach the same client outcome (one verified `vless://` link + QR per accepted country). Chosen in the Phase 0 plan (default A), record the choice, and do not mix steps between routes mid-build.
 
 - **Route S — simplified (EXPERIMENTAL; did not pass exit traffic in its only field test — use only if the operator explicitly wants to try it).** The gateway + node-manager + local SOCKS layers are replaced by ONE upstream runtime: AimiliVPN (OpenMili/aimili-vpngate; see `templates/SOURCES.md` for the full audit — ~2k stars and actively pushed as of 2026-10-18, GPL-family license file, generated panel credentials, leak-guard and fixed-country mode in its docs). You still run THIS skill's own standalone Xray in front of it (Section 3S step 4), because AimiliVPN by itself only offers a local proxy, not a client-facing VLESS+Reality link. What disappears vs Route A: hand-writing the gateway/manager, generating `GATE_USER`/`GATE_PASS`, and babysitting node rotation by hand — the upstream panel does node fetching, testing, switching and health-driven drift. What does NOT disappear: needing a VPS with TUN/root, picking and measuring the country (Section 0B/4), and真机 verification. Route S in this package was field-tested once on 2026-10-18 (Section 2B): it came up but did NOT pass exit traffic on that host, so it remains **待实测确认 / not yet proven**; the first real deployment must be treated as the Route S field test and its results written back into the delivery checklist.
-- **Route A — self-built (Section 3, the tested main path).** One v2 gateway container per line (OpenVPN + microsocks + kill switch + minute watchdog), node picked by `scan.sh`, plus standalone Xray. No manager container, no docker.sock. More pieces, more control (per-country stacks are proven in the source deployment), and the fallback when: Route S fails its field test, the operator needs several countries at once with independent stacks today, or upstream changes its terms/license in a way the operator rejects.
+- **Route A — self-built (Section 3, the legacy per-country layout; it was the tested main path until 2026-12-11).** One v2 gateway container per line (OpenVPN + microsocks + kill switch + minute watchdog), node picked by `scan.sh`, plus standalone Xray. No manager container, no docker.sock. More pieces, more control (per-country stacks are proven in the source deployment), and the fallback when: Route S fails its field test, the operator needs several countries at once with independent stacks today, or upstream changes its terms/license in a way the operator rejects.
 - **Multi-country honesty for Route S:** AimiliVPN holds ONE active tunnel per instance in its documented modes (smart-auto / fixed-country / fixed-IP). Running several countries at once therefore means several instances, whose host-network panel/proxy ports and routing would collide unless upstream supports multi-instance cleanly — **待实测确认**, do not promise it. Default: Route S = ONE country line per VPS (or per proven instance); multi-country now = Route A. If the operator's first request is "JP+KR+US at once", say this at the gate and default to Route A.
 - **Rejected shortcuts (do not resurrect without re-audit):** all-in-one VLESS panels that spawn egress containers through `/var/run/docker.sock` (root-equivalent control plane, and one audited example checks health only every 24h by default); gateways whose runner is `privileged: true`; panels with a documented default password; subscription-converter services as the delivery mechanism (never send links to a public converter); aggregator/crawler-flavoured projects that pool third-party proxies without per-country health evidence. Full per-project reasons: `templates/SOURCES.md`.
 
@@ -190,7 +217,9 @@ Execute only if the operator explicitly switched plan item 1 to Route S. Steps 1
 5. Continue at Section 4 (verification) and Section 6 (patrol). For patrol on Route S: the upstream's own health/drift is Layer 1; you must still arm the external checker (Layer 2) because only it knows the operator's accepted country and can scream when the exit silently becomes another country or a datacenter. Exit-country-changed is a first-class alarm on this route, not a curiosity.
 
 
-## 3. Deploy one country line — main path: single v2 gateway + scan
+## 3. Legacy: deploy one country line — single v2 gateway + scan + its own Xray port
+
+Legacy layout, no longer recommended for client delivery. Steps 3-5 (gateway image, node scan, sticky Docker gateway with loopback SOCKS) are still reused as the per-country sticky primary in the recommended main path.
 
 This is the path that was actually field-tested end-to-end (2026-10-18 and a clean re-run on 2026-10-21 from this public repo only). There is NO manager container: node choice = `fetch_candidates.py` + `scan.sh`; tunnel health = the gateway's built-in minute check; node swapping = optional `heal.sh` (Section 6). Route S users: execute Section 3S instead of steps 3-5, then rejoin at step 6.
 

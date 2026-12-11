@@ -168,9 +168,9 @@ Operator-tested knobs for faster failover and warmer pools. Copy into your gener
 
 Candidate list: prefer official `https://www.vpngate.net/api/iphone/`. Do not depend on third-party FraudScore CSVs (observed 404).
 
-### Optional single-ingress hub
+### Single-ingress hub (recommended main path)
 
-Instead of one public port per country, you may terminate **one** public listener and route by inbound user / UUID to `JP-LINE` / `HK-LINE` / … (see the `listeners` + `IN-USER` example in `templates/mihomo-homeline.example.yaml`). Client subscription display names can be plain country labels, e.g. `日本家宽`, `韩国家宽`, `美国家宽`, `英国家宽`, `香港家宽`.
+Recommended: terminate **one** public ingress (an existing ingress on your own VPS is fine) and route by inbound user / UUID to `JP-LINE` / `HK-LINE` / … (see the `listeners` + `IN-USER` example in `templates/mihomo-homeline.example.yaml`). One subscription holds all countries. Display names use the matching country label, e.g. `🇯🇵 日本家宽`, `🇰🇷 韩国家宽`, `🇺🇸 美国家宽`, `🇬🇧 英国家宽`, `🇭🇰 香港家宽`. Per-country public ports are legacy.
 
 Sparse countries (UK/GB or HK with 0–1 OVPN standbys) are normal on VPN Gate; document them honestly — do not invent standby depth.
 

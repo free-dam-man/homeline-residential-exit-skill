@@ -1,0 +1,512 @@
+#!/usr/bin/env python3
+"""Homeline refresh + runtime generator (scrubbed template, 2026-12-11 main path).
+
+Rewritten from a working operator deployment with every real value removed:
+no seed exit IPs, no gateway passwords, no embedded key material, no domains.
+
+What it does, once per refresh:
+  1. Pull candidates from the official VPN Gate API (https://www.vpngate.net/api/iphone/).
+     Optional local seeds file (your own, never committed) may add more.
+  2. TCP OpenVPN handshake probe; measure handshake latency (ms).
+  3. Pre-rank per country: lower handshake latency first, then higher API Speed.
+     Only the top PRECHECK_TOP per country go to step 4.
+  4. Post-connect gate: start a disposable mihomo with ONE OpenVPN proxy, measure the
+     exit through it (ipinfo country), reject country mismatch, then check ip-api
+     hosting and reject hosting=true. Keep up to HOT_STANDBY_DEPTH verified nodes,
+     ordered by handshake latency (lower first).
+  5. Write Mihomo runtime.yaml:
+       per country  <CC>-OVPN-POOL  url-test  interval 10  tolerance 50  lazy false  expected-status 204
+       per country  <CC>-HOME       fallback  [sticky Docker SOCKS..., <CC>-OVPN-POOL]  interval 8
+       per country  one loopback SOCKS listener  -> <CC>-HOME
+  6. Reload the running Mihomo via its controller and warm the groups.
+  Daemon: refresh every 900 s; if any country has < 2 verified OVPN standbys, 180 s.
+
+Usage:
+  python3 refresh_pool.py --init     # write runtime.yaml only
+  python3 refresh_pool.py --once     # write, reload, warm
+  python3 refresh_pool.py            # daemon loop
+  python3 refresh_pool.py --dry-run  # fetch + probe + verify, print summary, write nothing
+
+Requires: python3 (stdlib only), curl, a Mihomo build with type: openvpn support.
+Config: homeline.env next to this script (see homeline.env.example). Environment wins.
+"""
+import base64
+import csv
+import io
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def load_env_file(path):
+    if not os.path.exists(path):
+        return
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+load_env_file(os.path.join(HERE, "homeline.env"))
+
+
+def env(name, default):
+    return os.environ.get(name, default)
+
+
+BASE_DIR = env("HOMELINE_DIR", "/opt/mihomo-homeline")
+RUNTIME_YAML = env("HOMELINE_RUNTIME", os.path.join(BASE_DIR, "runtime.yaml"))
+MIHOMO_BIN = env("HOMELINE_MIHOMO_BIN", "/usr/local/bin/mihomo")
+CTRL_PORT = int(env("HOMELINE_CTRL_PORT", "29090"))
+API_URL = "https://www.vpngate.net/api/iphone/"
+SEEDS_FILE = env("HOMELINE_SEEDS_FILE", os.path.join(BASE_DIR, "seeds.local.json"))
+DOCKER_GWS_FILE = env("HOMELINE_DOCKER_GWS_FILE", os.path.join(BASE_DIR, "docker_gws.local.json"))
+DOCKER_GW_USER = env("HOMELINE_DOCKER_GW_USER", "")
+DOCKER_GW_PASS = env("HOMELINE_DOCKER_GW_PASS", "")
+REFRESH_INTERVAL = int(env("HOMELINE_REFRESH_INTERVAL", "900"))
+SPARSE_INTERVAL = int(env("HOMELINE_SPARSE_INTERVAL", "180"))
+HOT_STANDBY_DEPTH = int(env("HOMELINE_HOT_STANDBY_DEPTH", "8"))
+PRECHECK_TOP = int(env("HOMELINE_PRECHECK_TOP", "35"))
+ALLOW_SOFTETHER = env("HOMELINE_ALLOW_SOFTETHER", "0") == "1"
+CDN_OFFLOAD = env("HOMELINE_CDN_OFFLOAD", "0") == "1"
+SOFTETHER_PREFIXES = ("219.100.37.",)  # AS36599, VPN Gate operator space, not consumer broadband
+
+# Countries: code -> loopback SOCKS port that your ingress relays to.
+COUNTRY_SOCKS = json.loads(env(
+    "HOMELINE_COUNTRY_SOCKS",
+    '{"JP": 21080, "KR": 28084, "US": 28085, "UK": 28086, "HK": 28087}',
+))
+COUNTRIES = list(COUNTRY_SOCKS.keys())
+
+COUNTRY_MAP = {
+    "Japan": "JP", "JP": "JP",
+    "Korea Republic of": "KR", "South Korea": "KR", "KR": "KR",
+    "United States": "US", "US": "US",
+    "United Kingdom": "UK", "Great Britain": "UK", "GB": "UK", "UK": "UK",
+    "Hong Kong": "HK", "HK": "HK",
+}
+EXPECT_CC = {"JP": {"JP"}, "KR": {"KR"}, "US": {"US"}, "UK": {"GB", "UK"}, "HK": {"HK"}}
+
+CDN_SUFFIXES = [
+    "googlevideo.com", "ytimg.com", "ggpht.com", "fbcdn.net", "cdninstagram.com",
+    "nflxvideo.net", "githubassets.com", "steamcontent.com", "mzstatic.com",
+]
+
+
+def load_json(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+    except Exception as e:
+        print(f"[warn] cannot read {path}: {e}")
+        return default
+
+
+def indent_block(text, spaces=6):
+    pad = " " * spaces
+    return "\n".join(pad + line for line in text.strip().splitlines())
+
+
+def pem_block(cfg, tag):
+    m = re.search(r"<%s>(.*?)</%s>" % (tag, tag), cfg, re.S)
+    return m.group(1).strip() if m else ""
+
+
+# ---------------------------------------------------------------- candidates
+OVPN_MATERIAL = {}  # ca / cert / key, taken at runtime from the public API configs
+
+
+def fetch_candidates():
+    """Official VPN Gate API first. Optional local seeds. No third-party CSV dependency."""
+    cands = {c: [] for c in COUNTRIES}
+    seeds = load_json(SEEDS_FILE, {})
+    for c, items in seeds.items():
+        if c in cands:
+            for it in items:
+                # [ip, port] or [ip, port, rank]
+                cands[c].append({"ip": it[0], "port": int(it[1]), "speed": 0,
+                                 "rank": int(it[2]) if len(it) > 2 else 50, "host": "seed"})
+    try:
+        req = urllib.request.Request(API_URL, headers={"User-Agent": "Mozilla/5.0"})
+        raw = urllib.request.urlopen(req, timeout=45).read().decode("utf-8", "replace")
+    except Exception as e:
+        print(f"[fetch] VPN Gate API error: {e}")
+        return cands
+    lines = [l for l in raw.splitlines() if l and not l.startswith("*")]
+    hi = next((i for i, l in enumerate(lines) if l.startswith("#HostName")), None)
+    if hi is None:
+        print("[fetch] unexpected API format")
+        return cands
+    lines[hi] = lines[hi][1:]
+    for r in csv.DictReader(io.StringIO("\n".join(lines[hi:]))):
+        host = (r.get("HostName") or "").strip()
+        c = COUNTRY_MAP.get((r.get("CountryShort") or "").strip())
+        if not c or c not in cands:
+            continue
+        if host.startswith("public-vpn") and not ALLOW_SOFTETHER:
+            continue
+        try:
+            cfg = base64.b64decode(r.get("OpenVPN_ConfigData_Base64") or "").decode("utf-8", "replace")
+        except Exception:
+            continue
+        if re.search(r"^proto\s+udp", cfg, re.M):
+            continue  # this template dials TCP OpenVPN only
+        m = re.search(r"^remote\s+(\S+)\s+(\d+)", cfg, re.M)
+        ip = (m.group(1) if m else (r.get("IP") or "")).strip()
+        port = int(m.group(2)) if m else 0
+        if not ip or port <= 0:
+            continue
+        if ip.startswith(SOFTETHER_PREFIXES) and not ALLOW_SOFTETHER:
+            continue
+        if not OVPN_MATERIAL:
+            mat = {t: pem_block(cfg, t) for t in ("ca", "cert", "key")}
+            if all(mat.values()):
+                OVPN_MATERIAL.update(mat)
+        try:
+            speed = int(r.get("Speed") or 0)
+        except ValueError:
+            speed = 0
+        cands[c].append({"ip": ip, "port": port, "speed": speed, "rank": 50, "host": host})
+    print("[fetch] sizes=%s" % {k: len(v) for k, v in cands.items()})
+    return cands
+
+
+# ---------------------------------------------------------------- probes
+def probe_openvpn_tcp(item):
+    """Send an OpenVPN TCP hard-reset; a server reset reply means the listener is alive."""
+    c, d = item
+    t0 = time.time()
+    try:
+        with socket.create_connection((d["ip"], d["port"]), timeout=1.8) as s:
+            s.settimeout(1.8)
+            s.sendall(b"\x00\x0e\x38" + os.urandom(8) + b"\x00\x00\x00\x00\x00")
+            resp = s.recv(16)
+            if len(resp) >= 3 and resp[2] == 0x40:
+                d = dict(d, ms=round((time.time() - t0) * 1000))
+                return c, d
+    except Exception:
+        pass
+    return None
+
+
+def ovpn_proxy_yaml(name, ip, port, udp_flag):
+    m = OVPN_MATERIAL
+    return f"""  - name: "{name}"
+    type: openvpn
+    server: {ip}
+    port: {port}
+    proto: tcp
+    udp: {udp_flag}
+    cipher: AES-128-CBC
+    auth: SHA1
+    comp-lzo: no
+    ca: |
+{indent_block(m["ca"])}
+    cert: |
+{indent_block(m["cert"])}
+    key: |
+{indent_block(m["key"])}"""
+
+
+def verify_exit(ip, port, country, timeout_s=22):
+    """Disposable mihomo with one OpenVPN proxy; measure exit country, then hosting flag."""
+    expect = EXPECT_CC.get(country, {country})
+    tmp = tempfile.mkdtemp(prefix="hl-verify-")
+    socks_port = 39000 + (int(time.time() * 1000) + port) % 2000
+    ctrl_port = socks_port + 1
+    cfg = f"""allow-lan: false
+mode: rule
+log-level: error
+ipv6: false
+external-controller: 127.0.0.1:{ctrl_port}
+dns:
+  enable: true
+  ipv6: false
+  nameserver:
+    - 8.8.8.8
+listeners:
+  - name: in-check
+    type: socks
+    port: {socks_port}
+    listen: 127.0.0.1
+    udp: false
+proxies:
+{ovpn_proxy_yaml("CHK", ip, port, "false")}
+proxy-groups:
+  - name: OUT
+    type: select
+    proxies:
+      - CHK
+rules:
+  - MATCH,OUT
+"""
+    cfg_path = os.path.join(tmp, "config.yaml")
+    with open(cfg_path, "w") as f:
+        f.write(cfg)
+    os.chmod(cfg_path, 0o600)
+    detail = {"expect": sorted(expect)}
+    proc = None
+    try:
+        proc = subprocess.Popen([MIHOMO_BIN, "-d", tmp, "-f", cfg_path],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.time() + min(12, timeout_s)
+        ready = False
+        while time.time() < deadline:
+            try:
+                with socket.create_connection(("127.0.0.1", socks_port), timeout=0.5):
+                    ready = True
+                    break
+            except Exception:
+                time.sleep(0.3)
+        if not ready:
+            detail["error"] = "socks_not_ready"
+            return False, detail
+        time.sleep(2.5)
+        try:
+            out = subprocess.check_output(
+                ["curl", "-sS", "--connect-timeout", "10",
+                 "--max-time", str(max(8, timeout_s - 12)),
+                 "-x", f"socks5h://127.0.0.1:{socks_port}", "https://ipinfo.io/json"],
+                stderr=subprocess.STDOUT, text=True)
+            info = json.loads(out)
+        except Exception as e:
+            detail["error"] = f"exit_probe_fail:{str(e)[:80]}"
+            return False, detail
+        cc = (info.get("country") or "").upper()
+        detail["country"] = cc
+        detail["org"] = info.get("org")
+        if cc not in expect:
+            detail["error"] = f"country_mismatch:{cc or 'empty'}"
+            return False, detail
+        try:
+            qip = info.get("ip")
+            raw = urllib.request.urlopen(urllib.request.Request(
+                f"http://ip-api.com/json/{qip}?fields=status,countryCode,mobile,proxy,hosting,isp,org,as",
+                headers={"User-Agent": "Mozilla/5.0"}), timeout=8).read().decode("utf-8", "replace")
+            api = json.loads(raw)
+            detail["hosting"] = api.get("hosting")
+            if api.get("hosting") is True:
+                detail["error"] = "hosting_true"
+                return False, detail
+        except Exception as e:
+            # country matched, hosting unknown: keep but mark (ip-api free tier is rate limited)
+            detail["hosting_unknown"] = str(e)[:80]
+        return True, detail
+    finally:
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def select_pools():
+    raw = fetch_candidates()
+    tasks, seen = [], set()
+    for c in COUNTRIES:
+        items = sorted(raw[c], key=lambda d: (d["rank"], -d["speed"]))[:PRECHECK_TOP]
+        for d in items:
+            key = (c, d["ip"], d["port"])
+            if key not in seen:
+                seen.add(key)
+                tasks.append((c, d))
+    alive = {c: [] for c in COUNTRIES}
+    with ThreadPoolExecutor(max_workers=64) as ex:
+        for res in ex.map(probe_openvpn_tcp, tasks):
+            if res:
+                alive[res[0]].append(res[1])
+    # Prefer lower latency: handshake ms ascending, then higher API speed.
+    for c in alive:
+        alive[c].sort(key=lambda d: (d["ms"], -d["speed"]))
+
+    if not OVPN_MATERIAL:
+        print("[verify] no OpenVPN material from API; cannot verify, pools stay empty")
+        return {c: [] for c in COUNTRIES}, alive
+
+    jobs = [(c, d) for c in COUNTRIES for d in alive[c][:HOT_STANDBY_DEPTH]]
+
+    def job(item):
+        c, d = item
+        ok, detail = verify_exit(d["ip"], d["port"], c)
+        return c, d, ok, detail
+
+    verified = {c: [] for c in COUNTRIES}
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        for c, d, ok, detail in ex.map(job, jobs):
+            print(f"[verify] {'PASS' if ok else 'DROP'} {c} {d['ip']}:{d['port']} "
+                  f"ms={d['ms']} {json.dumps(detail, ensure_ascii=False)[:200]}")
+            if ok:
+                verified[c].append(d)
+    for c in COUNTRIES:
+        verified[c].sort(key=lambda d: (d["ms"], -d["speed"]))
+        verified[c] = verified[c][:HOT_STANDBY_DEPTH]
+        if len(verified[c]) < 2:
+            print(f"[verify] sparse {c}: verified={len(verified[c])} handshake_alive={len(alive[c])}")
+    return verified, alive
+
+
+# ---------------------------------------------------------------- runtime
+def build_runtime(write=True):
+    verified, _alive = select_pools()
+    docker_gws = load_json(DOCKER_GWS_FILE, {})
+    proxies, groups = [], []
+    ovpn_counts = {}
+    listeners = []
+    for c in COUNTRIES:
+        listeners.append(f"""  - name: in-{c.lower()}
+    type: socks
+    port: {int(COUNTRY_SOCKS[c])}
+    listen: 127.0.0.1
+    udp: true""")
+        sticky = []
+        for gw_name, gw_port in docker_gws.get(c, []):
+            sticky.append(gw_name)
+            auth = ""
+            if DOCKER_GW_USER:
+                auth = f'\n    username: "{DOCKER_GW_USER}"\n    password: "{DOCKER_GW_PASS}"'
+            proxies.append(f"""  - name: "{gw_name}"
+    type: socks5
+    server: 127.0.0.1
+    port: {int(gw_port)}{auth}
+    udp: true""")
+        pool = []
+        for idx, d in enumerate(verified[c], 1):
+            pname = f"{c}-OVPN-{idx}"
+            pool.append(pname)
+            proxies.append(ovpn_proxy_yaml(pname, d["ip"], d["port"], "true") if OVPN_MATERIAL else "")
+        ovpn_counts[c] = len(pool)
+        members = list(sticky)
+        if pool:
+            groups.append(f"""  - name: {c}-OVPN-POOL
+    type: url-test
+    url: "http://www.gstatic.com/generate_204"
+    interval: 10
+    tolerance: 50
+    lazy: false
+    expected-status: 204
+    proxies:
+""" + "\n".join(f'      - "{n}"' for n in pool))
+            members.append(f"{c}-OVPN-POOL")
+        # Fail closed: with no sticky gateway and no verified standby, reject.
+        body = "\n".join(f'      - "{n}"' for n in members) if members else '      - "REJECT"'
+        groups.append(f"""  - name: {c}-HOME
+    type: fallback
+    url: "http://www.gstatic.com/generate_204"
+    interval: 8
+    lazy: false
+    expected-status: 204
+    proxies:
+{body}""")
+
+    rules = []
+    if CDN_OFFLOAD:
+        rules.append("  # Optional CDN offload: these domains exit via the VPS IP, not the volunteer line.")
+        rules += [f"  - DOMAIN-SUFFIX,{s},DIRECT" for s in CDN_SUFFIXES]
+    rules += [f"  - IN-NAME,in-{c.lower()},{c}-HOME" for c in COUNTRIES]
+    rules.append("  - MATCH,REJECT")
+
+    text = f"""# Generated by refresh_pool.py. Contains volunteer endpoint IPs: keep it on your host, never commit.
+allow-lan: false
+mode: rule
+log-level: info
+ipv6: false
+external-controller: 127.0.0.1:{CTRL_PORT}
+dns:
+  enable: true
+  ipv6: false
+  nameserver:
+    - "8.8.8.8"
+    - "1.1.1.1"
+listeners:
+{chr(10).join(listeners)}
+proxies:
+{chr(10).join(p for p in proxies if p)}
+proxy-groups:
+{chr(10).join(groups)}
+rules:
+{chr(10).join(rules)}
+"""
+    if write:
+        os.makedirs(os.path.dirname(RUNTIME_YAML) or ".", exist_ok=True)
+        tmp = RUNTIME_YAML + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, RUNTIME_YAML)
+    return {"ovpn_hot_standby": ovpn_counts}, text
+
+
+def reload_and_warm():
+    try:
+        body = json.dumps({"path": RUNTIME_YAML}).encode("utf-8")
+        req = urllib.request.Request(f"http://127.0.0.1:{CTRL_PORT}/configs?force=true", data=body,
+                                     headers={"Content-Type": "application/json"}, method="PUT")
+        urllib.request.urlopen(req, timeout=8).read()
+    except Exception as e:
+        print(f"[warn] reload error: {e}")
+
+    def warm(g):
+        try:
+            u = (f"http://127.0.0.1:{CTRL_PORT}/group/{g}/delay?"
+                 "url=http%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=7000")
+            print(f"[warm] {g}: {urllib.request.urlopen(u, timeout=9).read().decode('utf-8', 'replace')}")
+        except Exception as e:
+            print(f"[warm] {g} error: {e}")
+
+    targets = [f"{c}-HOME" for c in COUNTRIES] + [f"{c}-OVPN-POOL" for c in COUNTRIES]
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        list(ex.map(warm, targets))
+
+
+def main():
+    args = set(sys.argv[1:])
+    if "--dry-run" in args:
+        verified, alive = select_pools()
+        print(json.dumps({"handshake_alive": {c: len(v) for c, v in alive.items()},
+                          "verified": {c: len(v) for c, v in verified.items()}}))
+        return
+    if "--init" in args:
+        info, _ = build_runtime()
+        print(f"[init] wrote {RUNTIME_YAML}: {json.dumps(info)}")
+        return
+    info, _ = build_runtime()
+    print(f"[once] wrote {RUNTIME_YAML}: {json.dumps(info)}")
+    reload_and_warm()
+    if "--once" in args:
+        return
+    while True:
+        counts = info.get("ovpn_hot_standby") or {}
+        sparse = [c for c, n in counts.items() if int(n) < 2]
+        sleep_s = SPARSE_INTERVAL if sparse else REFRESH_INTERVAL
+        print(f"[daemon] next refresh in {sleep_s}s" + (f" (sparse: {sparse})" if sparse else ""))
+        time.sleep(sleep_s)
+        try:
+            info, _ = build_runtime()
+            print(f"[daemon] refreshed: {json.dumps(info)}")
+            reload_and_warm()
+        except Exception as e:
+            print(f"[daemon] error: {e}")
+            info = {"ovpn_hot_standby": {}}
+
+
+if __name__ == "__main__":
+    main()

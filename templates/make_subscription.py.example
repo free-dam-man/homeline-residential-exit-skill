@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Build ONE subscription (plain + base64) for several countries on ONE entry port.
+
+Reads everything from a private JSON file on your host (never commit it):
+{
+  "host": "<ENTRY_HOST_OR_IP>",
+  "port": 0,
+  "params": {"encryption": "none", "flow": "xtls-rprx-vision", "security": "reality",
+             "sni": "<SNI_HOST>", "fp": "chrome", "pbk": "<REALITY_PUBLIC_KEY>",
+             "sid": "<SHORT_ID>", "type": "tcp"},
+  "nodes": [
+    {"uuid": "<UUID_JP>", "name": "🇯🇵 日本家宽"},
+    {"uuid": "<UUID_KR>", "name": "🇰🇷 韩国家宽"},
+    {"uuid": "<UUID_US>", "name": "🇺🇸 美国家宽"},
+    {"uuid": "<UUID_UK>", "name": "🇬🇧 英国家宽"},
+    {"uuid": "<UUID_HK>", "name": "🇭🇰 香港家宽"}
+  ]
+}
+
+Usage: python3 make_subscription.py.example <private-nodes.json> <output-dir>
+Writes subscription.txt (one vless:// per line) and subscription.base64, mode 600.
+The output is a credential: deliver it only to the owner.
+"""
+import base64, json, os, sys, urllib.parse
+
+if len(sys.argv) != 3:
+    sys.exit(__doc__)
+src, outdir = sys.argv[1], sys.argv[2]
+cfg = json.load(open(src, encoding="utf-8"))
+if "<" in json.dumps(cfg):
+    sys.exit("Refusing: placeholder values left in " + src)
+os.makedirs(outdir, exist_ok=True)
+qs = urllib.parse.urlencode(cfg["params"])
+links = [
+    f"vless://{n['uuid']}@{cfg['host']}:{int(cfg['port'])}?{qs}#{urllib.parse.quote(n['name'])}"
+    for n in cfg["nodes"]
+]
+text = "\n".join(links) + "\n"
+for name, data in (("subscription.txt", text),
+                   ("subscription.base64", base64.b64encode(text.encode()).decode() + "\n")):
+    p = os.path.join(outdir, name)
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(data)
+    os.chmod(p, 0o600)
+print(f"wrote {len(links)} links to {outdir}")

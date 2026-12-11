@@ -1,0 +1,31 @@
+{
+  "_comment": "EXAMPLE ONLY. Fragments to APPEND to an existing Xray inbound on YOUR OWN entry (any VPS you run). Back up the config first. Do not replace or delete existing clients, outbounds or rules. Placeholders only: generate UUIDs on your host with `xray uuid`. After merging: `xray run -test -c <config>` then reload only that entry service, and confirm the entry's existing nodes still work.",
+  "target_inbound_tag": "<EXISTING_INBOUND_TAG>",
+  "clients_to_append_to_that_inbound": [
+    { "id": "<UUID_JP>", "flow": "xtls-rprx-vision", "email": "hl-jp@hub" },
+    { "id": "<UUID_KR>", "flow": "xtls-rprx-vision", "email": "hl-kr@hub" },
+    { "id": "<UUID_US>", "flow": "xtls-rprx-vision", "email": "hl-us@hub" },
+    { "id": "<UUID_UK>", "flow": "xtls-rprx-vision", "email": "hl-uk@hub" },
+    { "id": "<UUID_HK>", "flow": "xtls-rprx-vision", "email": "hl-hk@hub" }
+  ],
+  "outbounds_to_append": [
+    { "tag": "out-hl-jp", "protocol": "socks", "settings": { "servers": [ { "address": "127.0.0.1", "port": 21080 } ] } },
+    { "tag": "out-hl-kr", "protocol": "socks", "settings": { "servers": [ { "address": "127.0.0.1", "port": 28084 } ] } },
+    { "tag": "out-hl-us", "protocol": "socks", "settings": { "servers": [ { "address": "127.0.0.1", "port": 28085 } ] } },
+    { "tag": "out-hl-uk", "protocol": "socks", "settings": { "servers": [ { "address": "127.0.0.1", "port": 28086 } ] } },
+    { "tag": "out-hl-hk", "protocol": "socks", "settings": { "servers": [ { "address": "127.0.0.1", "port": 28087 } ] } }
+  ],
+  "routing_rules_to_prepend": [
+    { "type": "field", "inboundTag": ["<EXISTING_INBOUND_TAG>"], "user": ["hl-jp@hub"], "outboundTag": "out-hl-jp" },
+    { "type": "field", "inboundTag": ["<EXISTING_INBOUND_TAG>"], "user": ["hl-kr@hub"], "outboundTag": "out-hl-kr" },
+    { "type": "field", "inboundTag": ["<EXISTING_INBOUND_TAG>"], "user": ["hl-us@hub"], "outboundTag": "out-hl-us" },
+    { "type": "field", "inboundTag": ["<EXISTING_INBOUND_TAG>"], "user": ["hl-uk@hub"], "outboundTag": "out-hl-uk" },
+    { "type": "field", "inboundTag": ["<EXISTING_INBOUND_TAG>"], "user": ["hl-hk@hub"], "outboundTag": "out-hl-hk" }
+  ],
+  "_notes": [
+    "Drop `flow` if your inbound is not VLESS+Reality with Vision.",
+    "Ports are the loopback SOCKS listeners Mihomo exposes per country (HOMELINE_COUNTRY_SOCKS).",
+    "If you have no existing entry, create ONE new standalone inbound and still expose only that one port.",
+    "Client links share the entry's address and port and differ only by UUID; names: 🇯🇵 日本家宽 / 🇰🇷 韩国家宽 / 🇺🇸 美国家宽 / 🇬🇧 英国家宽 / 🇭🇰 香港家宽."
+  ]
+}

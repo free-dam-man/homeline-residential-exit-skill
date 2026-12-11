@@ -71,3 +71,11 @@ Root `README.md` should gain a short “Upgrade: Mihomo hot-standby + geo gate�
 - Tighten example Mihomo url-test / fallback intervals + `lazy: false` + `expected-status: 204`.
 - Record post-connect `hosting=true` reject and sparse UK/HK standby honesty in field notes.
 - Do **not** ship operator `refresh_pool.py`, live exit IP seeds, UUIDs, or subscription blobs.
+
+
+## 2026-12-11 main-path update
+
+- README / SKILL recommended main path is now: Mihomo hot-standby with faster drop detection, lower-latency candidates first, post-connect country check + hosting reject, official VPN Gate API, relay on one existing ingress of the operator's own VPS, one public port, one multi-country subscription, names like `🇯🇵 日本家宽`.
+- Per-country standalone Xray ports are marked legacy.
+- Added scrubbed templates: `templates/refresh_pool.py.example`, `templates/homeline.env.example`, `templates/xray-hub-relay.example.json`, `templates/make_subscription.py.example`, and `docs/MAIN-PATH-HUB.md`.
+- Added a beginner one-click launch prompt in README.

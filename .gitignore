@@ -1,1 +1,6 @@
 __pycache__/
+homeline.env
+*.local.json
+runtime.yaml
+subscription.txt
+subscription.base64
