@@ -150,3 +150,28 @@ See [post-connect-geo-gate.md](post-connect-geo-gate.md).
 - Userspace OpenVPN support depends on your Mihomo build; pin a version and re-test after upgrades.  
 - Five countries on one small VPS is feasible but not free: RAM, file descriptors, and UDP/TCP churn add up.  
 - This architecture does **not** turn your VPS into a commercial multi-tenant airport.
+
+
+## Field-tuned detection (2026-12-11)
+
+Operator-tested knobs for faster failover and warmer pools. Copy into your generator / YAML; re-measure on your build.
+
+| Knob | Older example | Field-tuned |
+|---|---|---|
+| OVPN `url-test` `interval` | 120 (docs) / 90 (older live) | **10** |
+| OVPN `url-test` `tolerance` | 50–120 | **50** |
+| OVPN `lazy` | often `true` | **`false`** (keep pool warm) |
+| `expected-status` | omitted / 200 | **204** (generate_204) |
+| Country `fallback` `interval` | 60 (docs) / 30 (older live) | **8** |
+| Hot-standby depth | ~6 | up to **8** handshake-alive OVPN per country |
+| Pool refresh | hours | **900s**; if any country OVPN count &lt; 2 → **180s** |
+
+Candidate list: prefer official `https://www.vpngate.net/api/iphone/`. Do not depend on third-party FraudScore CSVs (observed 404).
+
+### Optional single-ingress hub
+
+Instead of one public port per country, you may terminate **one** public listener and route by inbound user / UUID to `JP-LINE` / `HK-LINE` / … (see the `listeners` + `IN-USER` example in `templates/mihomo-homeline.example.yaml`). Client subscription display names can be plain country labels, e.g. `日本家宽`, `韩国家宽`, `美国家宽`, `英国家宽`, `香港家宽`.
+
+Sparse countries (UK/GB or HK with 0–1 OVPN standbys) are normal on VPN Gate; document them honestly — do not invent standby depth.
+
+See also [`FIELD-NOTES-2026-12-11.md`](FIELD-NOTES-2026-12-11.md).

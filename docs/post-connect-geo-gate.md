@@ -159,3 +159,8 @@ Do not silently keep the wrong exit. Do not relabel UA as UK in the client remar
 
 - Architecture: [mihomo-multicountry.md](mihomo-multicountry.md)  
 - Parent skill Section on country measurement / heal scripts (`heal.sh.example` already compares `countryCode`)
+
+
+## FraudScore feeds (status)
+
+Some community CSV mirrors that once shipped `FraudScore` / `IsResidential` columns have returned **HTTP 404**. Treat them as optional. The official VPN Gate `/api/iphone/` list does **not** include FraudScore — post-connect geo + hosting checks are the reliable gate, not a missing CSV column.

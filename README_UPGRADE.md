@@ -38,7 +38,7 @@
 3. 在**你自己的 VPS**上生成 UUID / Reality 密钥 / SOCKS 账号；永远不要把它们提交进 git。  
 4. 交付前实测出口：国家、城市、ASN/运营商、是否机房标记；测出来是什么就如实写。
 
-变更清单见 [`PATCH_NOTES.md`](PATCH_NOTES.md)。
+变更清单见 [`PATCH_NOTES.md`](PATCH_NOTES.md)。当日检测参数与纯净度口径见 [`docs/FIELD-NOTES-2026-12-11.md`](docs/FIELD-NOTES-2026-12-11.md)。
 
 ---
 
@@ -68,7 +68,7 @@ Optional: **CDN DIRECT offload** — send large CDN domains via `DIRECT` to spar
 3. Generate UUID / Reality keys / SOCKS creds **on your VPS**; never commit them.  
 4. Measure exit country / city / ASN / hosting flag before calling a line “done”.
 
-See [`PATCH_NOTES.md`](PATCH_NOTES.md) for the merge changelog.
+See [`PATCH_NOTES.md`](PATCH_NOTES.md) and [`docs/FIELD-NOTES-2026-12-11.md`](docs/FIELD-NOTES-2026-12-11.md).
 
 ---
 

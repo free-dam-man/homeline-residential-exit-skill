@@ -10,6 +10,8 @@
 #   - single VLESS+WS listener with per-user country routing (optional shape)
 #
 # Requires a Mihomo build that supports type: openvpn if you use the OVPN pool path.
+# Field-tuned (2026-12-11): OVPN url-test interval 10 / tolerance 50 / lazy false / expected-status 204;
+# country fallback interval 8. Hot-standby depth up to 8 is a generator concern, not this static example.
 
 mixed-port: 0
 allow-lan: false
@@ -131,67 +133,87 @@ proxy-groups:
     type: url-test
     proxies: [JP-OVPN-A, JP-OVPN-B]
     url: http://www.gstatic.com/generate_204
-    interval: 120
+    interval: 10
     tolerance: 50
+    lazy: false
+    expected-status: 204
 
   - name: HK-OVPN-POOL
     type: url-test
     proxies: [HK-OVPN-A]
     url: http://www.gstatic.com/generate_204
-    interval: 120
+    interval: 10
     tolerance: 50
+    lazy: false
+    expected-status: 204
 
   - name: KR-OVPN-POOL
     type: url-test
     proxies: [KR-OVPN-A]
     url: http://www.gstatic.com/generate_204
-    interval: 120
+    interval: 10
     tolerance: 50
+    lazy: false
+    expected-status: 204
 
   - name: GB-OVPN-POOL
     type: url-test
     proxies: [GB-OVPN-A, GB-OVPN-B]
     url: http://www.gstatic.com/generate_204
-    interval: 120
+    interval: 10
     tolerance: 50
+    lazy: false
+    expected-status: 204
 
   - name: US-OVPN-POOL
     type: url-test
     proxies: [US-OVPN-A]
     url: http://www.gstatic.com/generate_204
-    interval: 120
+    interval: 10
     tolerance: 50
+    lazy: false
+    expected-status: 204
 
   # sticky first, pool second
   - name: JP-LINE
     type: fallback
     proxies: [JP-DOCKER-STICKY, JP-OVPN-POOL]
     url: http://www.gstatic.com/generate_204
-    interval: 60
+    interval: 8
+    lazy: false
+    expected-status: 204
 
   - name: HK-LINE
     type: fallback
     proxies: [HK-DOCKER-STICKY, HK-OVPN-POOL]
     url: http://www.gstatic.com/generate_204
-    interval: 60
+    interval: 8
+    lazy: false
+    expected-status: 204
 
   - name: KR-LINE
     type: fallback
     proxies: [KR-DOCKER-STICKY, KR-OVPN-POOL]
     url: http://www.gstatic.com/generate_204
-    interval: 60
+    interval: 8
+    lazy: false
+    expected-status: 204
 
   - name: GB-LINE
     type: fallback
     proxies: [GB-DOCKER-STICKY, GB-OVPN-POOL]
     url: http://www.gstatic.com/generate_204
-    interval: 60
+    interval: 8
+    lazy: false
+    expected-status: 204
 
   - name: US-LINE
     type: fallback
     proxies: [US-DOCKER-STICKY, US-OVPN-POOL]
     url: http://www.gstatic.com/generate_204
-    interval: 60
+    interval: 8
+    lazy: false
+    expected-status: 204
 
 rules:
   # Optional CDN DIRECT offload — OFF by default. Uncomment only if you accept

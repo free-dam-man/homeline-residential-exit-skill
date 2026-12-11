@@ -32,6 +32,19 @@
 
 技术总结见 [`docs/TECH-SUMMARY.md`](docs/TECH-SUMMARY.md)。
 
+## 升级：Mihomo 热备 + 连上后验国家（可选）
+
+在一代「每国一个 Docker 网关 + 独立 Xray」之上，可加：
+
+- 每国 **Docker 粘住主线 + Mihomo OpenVPN 热备池** + `fallback`
+- **连上后强制验国家**，并建议拒绝 `hosting=true`（池子 `cc` 会撒谎）
+- 候选源优先官方 VPN Gate API；不要依赖已 404 的 FraudScore CSV
+- 可选：一国一个公网端口，或 **一个入口 / 一份订阅** 按用户路由到五国
+
+说明：[`README_UPGRADE.md`](README_UPGRADE.md) · [`docs/mihomo-multicountry.md`](docs/mihomo-multicountry.md) · [`docs/post-connect-geo-gate.md`](docs/post-connect-geo-gate.md) · 当日实录 [`docs/FIELD-NOTES-2026-12-11.md`](docs/FIELD-NOTES-2026-12-11.md)
+
+**口径：** VPN Gate 志愿者节点 = **志愿者家宽**，不是机场，也不要写成「五个都是高纯净真家宽」。实测里各国 ASN/代理标记会不一样；英国/香港热备经常很稀；故障切换耗时要以你自己的压测为准。
+
 ## 怎么用（交给你的 AI）
 
 1. 准备一台能装 Docker 的 Linux VPS，以及能改防火墙/安全组的权限。

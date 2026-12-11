@@ -63,3 +63,11 @@ Root `README.md` should gain a short “Upgrade: Mihomo hot-standby + geo gate�
 - Mihomo / Clash.Meta userspace OpenVPN (build-dependent).  
 - VPN Gate volunteers; treat availability and labels as unreliable.  
 - Geo APIs such as ip-api — respect their ToS / rate limits; swap providers if needed.
+
+
+## 2026-12-11 field follow-up (docs only)
+
+- Document official VPN Gate API as primary candidate source; FraudScore CSV optional/often 404.
+- Tighten example Mihomo url-test / fallback intervals + `lazy: false` + `expected-status: 204`.
+- Record post-connect `hosting=true` reject and sparse UK/HK standby honesty in field notes.
+- Do **not** ship operator `refresh_pool.py`, live exit IP seeds, UUIDs, or subscription blobs.

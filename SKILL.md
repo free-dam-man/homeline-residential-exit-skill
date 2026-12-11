@@ -11,6 +11,9 @@ Goal state: the operator ends with (1) one verified `vless://` link per accepted
 
 Honesty baseline: this package was distilled from a working multi-country deployment (gateway containers per country, standalone `xray-home-<name>` systemd services, an hourly-style patrol writing a status JSON). Details that were not re-verified on a blank VPS in this pass are marked **待实测确认** in this file. Never present a 待实测确认 item as proven.
 
+Optional upgrade (additive, not a replacement for Route A): Mihomo OpenVPN hot-standby beside sticky Docker SOCKS, mandatory post-connect geo verify (reject country mismatch; recommend reject hosting=true), candidate fetch from official https://www.vpngate.net/api/iphone/ (do not depend on dead FraudScore CSVs). Read README_UPGRADE.md, docs/mihomo-multicountry.md, docs/post-connect-geo-gate.md, and docs/FIELD-NOTES-2026-12-11.md. Label VPN Gate exits as volunteer home / 志愿者家宽; never claim all lines are high-purity residential without fresh measurements.
+
+
 ## 0. Phase 0 — scan & plan (mandatory, before ANY change)
 
 Treat the target VPS as an unknown machine. Nothing in this skill assumes a provider, distro, port layout or existing software. Flow (the operator answers at most 1–2 times):
